@@ -46,6 +46,8 @@ The app loads `content/*.yaml` and then the private `data/content/*.yaml` every 
 
 The bot also sends **"la-vie started, version …"** whenever it starts, e.g. after each deploy.
 
+**Preview on your phone** without changing anything on the NAS: `.\.venv\Scripts\python tools\preview_session.py` (`--slot night`, `--dry-run`) sends the next session to Telegram as separate messages, one per step, with inert buttons. It reads the bot token from the NAS secrets file; Claude Code runs it via the `preview-yoga` skill.
+
 ## Run locally
 
 ```powershell

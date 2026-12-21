@@ -11,9 +11,16 @@ gone from this list._
 
 ### Yoga: first week of use
 
-- **Tick the Movement plan**: nothing has been ticked since early November, so no sessions go out until slots are
-  ticked (Plan page → **All** under Morning, or tick days by hand).
-- **Poses per session**: default 5 (about 15 min); change on the Yoga page.
+- **Done 21 Dec**: Movement plan ticked to 31 Dec (morning, evening and night; night from 21 Dec, first live session
+  21 Dec 20:30). Three 5-pose sessions a day go through all 15 poses daily; reduce on the Yoga page or untick a
+  column if that's too much.
+- Card formatting checked on the user's phone (21 Dec) with `tools/preview_session.py` (skill `preview-yoga`):
+  sends the next session as separate messages without changing anything on the NAS.
+- **Poses per session**: default 5 (about 13–15 min); change on the Yoga page.
+- Possible: a "Send a test session" button on the Yoga page for a real, tappable card that isn't logged and
+  doesn't move the sequence (the preview's buttons are inert).
+- Local `.env`: `TELEGRAM_OWNER_CHAT_ID` holds the bot's name instead of the numeric chat ID; only matters when
+  running la-vie on the PC (copy the number from the NAS secrets file).
 - **Feedback** after a few sessions on the warm-ups, the order and the card (all in `content/yoga.yaml` / the engine).
 - Possible next: a "skip this pose" button; a pose's cues on a separate button when the instructions fill the card
   (Upward Dog; Triangle at Beginner); a simple history page of sessions done, if missed.
