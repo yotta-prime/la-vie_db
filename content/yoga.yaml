@@ -1,0 +1,180 @@
+# Daily yoga sequence: the 15 basic poses, in the order la-vie suggests, each with a short warm-up
+# first. Loaded at every start (app/content.py, "yoga" section).
+#
+# This file is public, so it holds only la-vie's own material: the suggested order, the warm-ups and
+# how long to stay in each pose. The pose instructions (beginner / intermediate / advanced), cues and
+# pictures come from the workbook and live in the private data folder (data/content/yoga_poses.yaml and
+# data/content/yoga/*.png, built by tools/yoga_to_yaml.py), never in this repo.
+#
+# `number` is the pose's number in the workbook; the list order is the suggested daily sequence:
+# centre seated, stand, the sun-salutation poses (fold, lunge, plank, low plank, cobra, upward dog,
+# downward dog), standing poses, then a seated stretch and rest. The order and which poses are in the
+# sequence can be changed on the admin Yoga page; those edits are kept on re-import.
+# Warm-ups and holds are refreshed from this file at every start.
+
+yoga:
+  poses:
+    - key: yoga-easy-seated
+      number: 1
+      name: Easy Seated Pose
+      sanskrit: Sukhasana
+      hold: 1–2 minutes of slow breathing
+      minutes: 2
+      warmup:
+        - "Neck release: tip your right ear towards your right shoulder for 3 breaths, then the left."
+        - "Shoulder rolls: 5 slow circles backwards, then 5 forwards."
+        - "Seated side bends: one arm up and over, lean away for 2 breaths; change sides."
+
+    - key: yoga-mountain
+      number: 2
+      name: Mountain Pose
+      sanskrit: Tadasana
+      hold: 5–8 breaths
+      minutes: 1
+      warmup:
+        - "Come up to standing slowly, through hands and knees if that's easier."
+        - "Heel raises: rise onto the balls of your feet and lower slowly, 8 times."
+        - "Weight shifts: sway gently forwards, back and side to side, then settle in the middle of your feet."
+
+    - key: yoga-forward-fold
+      number: 3
+      name: Forward Fold & Half Forward Fold
+      sanskrit: Uttanasana & Ardha Uttanasana
+      hold: 5 breaths folded, then move between half and full fold 3–5 times with the breath
+      minutes: 2
+      warmup:
+        - "Hip hinges: hands on hips, knees soft, tip forward from the hips with a long back and come up again, 6 times."
+        - "Hamstring sweeps: one heel forward, toes up; hinge and sweep both hands down towards the floor, 3 per leg."
+        - "Ragdoll: fold over bent knees, hold opposite elbows and sway gently for a few breaths."
+
+    - key: yoga-lunge
+      number: 5
+      name: Low Lunge & High Lunge
+      sanskrit: Anjaneyasana & Utthita Ashwa Sanchalanasana
+      hold: 5 breaths in each lunge, each side
+      minutes: 2
+      warmup:
+        - "Leg swings: hold a wall or chair and swing one leg forwards and back 8 times; change legs."
+        - "Half-kneeling hip rocks: one knee down, rock your hips gently forwards and back 6 times; change sides."
+        - "Ankle rocks: in the same half-kneel, ease the front knee over the toes and back, 6 times each side."
+
+    - key: yoga-high-plank
+      number: 6
+      name: High Plank
+      sanskrit: Phalakasana
+      hold: 3–5 breaths, building towards 30 seconds
+      minutes: 1
+      warmup:
+        - "Wrist circles on all fours, both ways, then rock your weight gently forward over your hands 8 times."
+        - "Cat-cow: round and arch your back with the breath, 6 rounds."
+        - "Shoulder-blade push-ups: on all fours with straight arms, let your chest sink between the shoulder blades and press it away, 8 times."
+
+    - key: yoga-low-plank
+      number: 7
+      name: Low Plank
+      sanskrit: Chaturanga
+      hold: 1 full breath, then lower to the floor or press back up; 2–3 rounds
+      minutes: 1
+      warmup:
+        - "Wall or bench push-ups with your elbows hugging your ribs: 6 slow reps."
+        - "Knees-down plank: lower halfway over 3 counts and press back up, 3 times."
+        - "Rest in child's pose for 3 breaths."
+
+    - key: yoga-cobra
+      number: 8
+      name: Cobra
+      sanskrit: Bhujangasana
+      hold: 3–5 breaths up, then lower; repeat 2–3 times
+      minutes: 1
+      warmup:
+        - "Lie on your belly with your forehead on your hands and breathe into your back for 3 breaths."
+        - "Sphinx: forearms down, elbows under your shoulders, chest gently lifted for 5 breaths."
+        - "Prone shoulder squeezes: arms by your sides, lift your chest a little and draw your shoulder blades together, 6 times."
+
+    - key: yoga-upward-dog
+      number: 9
+      name: Upward Dog
+      sanskrit: Urdhva Mukha Svanasana
+      hold: 3–5 breaths (or one breath when flowing)
+      minutes: 1
+      warmup:
+        - "Chest opener: clasp your hands behind your back (or hold a strap) and lift your arms gently for 3 breaths."
+        - "Wrist stretch: on all fours, fingers turned towards your knees, lean back gently for 3 breaths."
+        - "Two more cobras, a little higher each time."
+
+    - key: yoga-downward-dog
+      number: 4
+      name: Downward Facing Dog
+      sanskrit: Adho Mukha Svanasana
+      hold: 5–10 breaths
+      minutes: 1
+      warmup:
+        - "Cat-cow, 5 rounds."
+        - "Puppy stretch: from all fours, walk your hands forward and lower your chest towards the floor, hips over knees, for 3 breaths."
+        - "Pedal your feet: in the pose, bend one knee then the other 8 times before holding still."
+
+    - key: yoga-warriors
+      number: 11
+      name: Warrior 1 & Warrior 2
+      sanskrit: Virabhadrasana I & Virabhadrasana II
+      hold: 5 breaths in each warrior, each side
+      minutes: 3
+      warmup:
+        - "Bodyweight squats: 8 slow reps, knees tracking over your toes."
+        - "Arm circles: 10 forwards, 10 backwards."
+        - "Side-to-side shifts: in a wide stance, bend one knee then the other, 6 times."
+
+    - key: yoga-side-angle
+      number: 10
+      name: Side Angle Pose
+      sanskrit: Utthita Parsvakonasana
+      hold: 5 breaths each side
+      minutes: 2
+      warmup:
+        - "Standing side bends: feet hip-width, reach one arm up and over, 3 breaths each side."
+        - "Hip circles: hands on hips, 5 circles each way."
+        - "Gate stretch: kneel, stretch one leg out to the side and lean over it, 3 breaths each side."
+
+    - key: yoga-triangle
+      number: 12
+      name: Triangle Pose
+      sanskrit: Trikonasana
+      hold: 5 breaths each side
+      minutes: 2
+      warmup:
+        - "Wide-leg forward fold: feet wide, hands to the floor or blocks, 5 breaths."
+        - "Hip openers: in a wide stance, turn one foot out and rock your hips towards it and back, 5 times each side."
+        - "Side reach: arms out at shoulder height, slide your ribs to one side and back, 4 times each way."
+
+    - key: yoga-revolved-triangle
+      number: 13
+      name: Revolved Triangle Pose
+      sanskrit: Parivrtta Trikonasana
+      hold: 3–5 breaths each side
+      minutes: 2
+      warmup:
+        - "Standing twists: feet hip-width, let your arms swing loosely around you, 10 times."
+        - "Thread the needle: on all fours, slide one arm under the other and rest your shoulder down, 3 breaths each side."
+        - "Lunge twist: in a low lunge, back knee down, turn towards the front leg for 3 breaths each side."
+
+    - key: yoga-staff
+      number: 14
+      name: Staff Pose
+      sanskrit: Dandasana
+      hold: 5–8 breaths, sitting tall
+      minutes: 1
+      warmup:
+        - "Sit down with control and shake your legs out."
+        - "Hamstring flossing: legs out in front, bend and straighten one knee at a time, 8 times."
+        - "Ankle pumps: point and flex both feet 10 times."
+
+    - key: yoga-corpse
+      number: 15
+      name: Corpse Pose
+      sanskrit: Savasana
+      hold: 5–10 minutes
+      minutes: 6
+      warmup:
+        - "Lie on your back, hug your knees in and rock gently side to side."
+        - "Windscreen wipers: feet wide, let both knees fall slowly to one side, then the other, 6 times."
+        - "Three long breaths with a slow sigh out, then let your breathing go."

@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}Yoga sequence · la-vie admin{% endblock %}
+{% block content %}
+<style>
+  .pose { display: grid; grid-template-columns: 220px 1fr; gap: 16px 20px; align-items: start; }
+  @media (max-width: 640px) { .pose { grid-template-columns: 1fr; } }
+  .pose img { width: 100%; height: auto; border: 1px solid var(--line); background: #fff; }
+  .pose .noimg { aspect-ratio: 4 / 3; display: flex; align-items: center; justify-content: center;
+                 border: 1px dashed var(--line); color: var(--muted); font-size: 13px; text-align: center; padding: 8px; }
+  .pose h2 { margin: 0 0 4px; font-size: 20px; letter-spacing: 0; text-transform: none; }
+  .pose .sk { color: var(--muted); font-style: italic; margin-bottom: 8px; }
+  .pose ul { margin: 4px 0 10px; padding-left: 20px; }
+  .pose .lv { margin: 0 0 8px; white-space: pre-line; }
+  section.out { opacity: .75; }
+  section.next { border-left: 3px solid var(--accent); }
+  .num { font: 600 13px/1 var(--font-heading); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+</style>
+
+<h1>Yoga sequence</h1>
+<p>{{ info.total }} pose{{ 's' if info.total != 1 }} in the sequence, each after a short warm-up: about
+  {{ info.all_minutes }} min for all of them.
+  <span class="muted">Each slot ticked on the <a href="/admin/movement/plan">Movement plan</a> sends a session to Telegram
+  as one card that changes as you tap: each warm-up, then the pose with its picture and instructions.</span></p>
+{% if poses and not private %}
+<div class="msg error" role="status">The private pose file isn't loaded, so sessions show the warm-ups and holds without
+  the pose instructions or pictures.</div>
+{% endif %}
+
+<section id="session">
+  <h2>Sessions</h2>
+  <form method="post" action="/admin/yoga/session">
+    <div class="grid">
+      <div><label for="poses_per_session">Poses per session</label>
+        <input id="poses_per_session" type="number" name="poses_per_session" min="0" max="{{ info.total }}"
+               value="{{ info.per }}" required></div>
+      <div><label for="level">Instructions shown first</label>
+        <select id="level" name="level">{% for lv in levels %}
+          <option value="{{ lv }}" {{ 'selected' if lv == info.level }}>{{ lv }}</option>{% endfor %}</select></div>
+      <div><label for="next_start">Next session starts with</label>
+        <select id="next_start" name="next_start">{% for p in poses if p.active %}
+          <option value="{{ p.id }}" {{ 'selected' if p.id == next_id }}>{{ loop.index }}. {{ p.name }}</option>{% endfor %}</select></div>
+    </div>
+    <p class="muted">Each session takes the next poses of the sequence and carries on where the last one stopped, round
+      to the start again (0 = the whole sequence every time; then it always starts with the first pose). Switching the
+      level in Telegram changes this setting too.</p>
+    <div class="actions"><button class="primary">Save session settings</button></div>
+  </form>
+  {% if info.next %}
+  <p><b>Next session</b> ({{ info.next|length }} pose{{ 's' if info.next|length != 1 }}, about {{ info.minutes }} min):
+    {{ info.next|map(attribute="name")|join(" → ") }}</p>
+  {% endif %}
+</section>
+
+<h2>Sequence</h2>
+<p class="muted">Change the order with ↑ ↓; leave poses out to skip them. The warm-ups and holds come from
+  <code>content/yoga.yaml</code>; the pose instructions and pictures from the workbook, in the private file in the NAS
+  data folder (<code>data/content/yoga_poses.yaml</code>, built with <code>tools/yoga_to_yaml.py</code>).</p>
+
+{% set ns = namespace(step=0) %}
+{% for p in poses %}
+{% if p.active %}{% set ns.step = ns.step + 1 %}{% endif %}
+<section id="pose-{{ p.id }}" class="{{ 'out' if not p.active }}{{ ' next' if p.id in next_ids }}">
+  <div class="pose">
+    <div>
+      {% if p.image %}<img src="/admin/yoga/{{ p.id }}/image" alt="{{ p.name }}: illustration" loading="lazy">
+      {% else %}<div class="noimg">No picture loaded</div>{% endif %}
+    </div>
+    <div>
+      <div class="num">{{ 'Step ' ~ ns.step if p.active else 'Left out' }} · workbook pose {{ p.number }}{% if p.hold %} · hold {{ p.hold }}{% endif %}{% if p.id in next_ids %} · <span class="chip">next session</span>{% endif %}</div>
+      <h2>{{ p.name }}</h2>
+      {% if p.sanskrit %}<div class="sk">{{ p.sanskrit }}</div>{% endif %}
+      {% if p.summary %}<p>{{ p.summary }}</p>{% endif %}
+      <details open>
+        <summary>Warm-up first</summary>
+        <ul>{% for w in p.warmup or [] %}<li>{{ w }}</li>{% endfor %}</ul>
+      </details>
+      {% if p.levels %}
+      <details>
+        <summary>Instructions ({{ p.levels|map(attribute="level")|join(", ") }})</summary>
+        {% for lv in p.levels %}<p class="lv"><b>{{ lv.level }}</b><br>{{ lv.text }}</p>{% endfor %}
+        {% if p.cues %}<p><b>Cues</b></p><ul>{% for c in p.cues %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
+      </details>
+      {% endif %}
+      <form method="post" action="/admin/yoga/{{ p.id }}" class="actions">
+        <button class="icon" name="action" value="up" aria-label="Move {{ p.name }} earlier" title="Move earlier">↑</button>
+        <button class="icon" name="action" value="down" aria-label="Move {{ p.name }} later" title="Move later">↓</button>
+        <button name="action" value="toggle">{{ 'Leave out of the sequence' if p.active else 'Put back in the sequence' }}</button>
+      </form>
+    </div>
+  </div>
+</section>
+{% else %}
+<section><p class="muted">No yoga poses loaded: <code>content/yoga.yaml</code> is imported at startup.</p></section>
+{% endfor %}
+{% endblock %}

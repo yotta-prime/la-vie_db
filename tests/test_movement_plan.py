@@ -11,7 +11,8 @@ from app import movement_plan as mp
 from app.db import Database
 from app.defaults import seed_movement_plan, seed_settings
 from app.engine import Engine
-from app.models import Area, LogEntry, MovementPlan, Outcome, Prompt, PromptStatus, Routine, Setting
+from tests.conftest import load_yoga
+from app.models import Area, LogEntry, MovementPlan, Outcome, Prompt, PromptStatus, Setting
 
 TZ = ZoneInfo("Europe/London")
 DAY = date(2026, 10, 21)  # a Wednesday
@@ -27,10 +28,7 @@ def db(tmp_path):
     d = Database(f"sqlite:///{tmp_path / 'test.db'}")
     d.create_all()
     seed_settings(d)
-    with d.session() as s:
-        s.add(Routine(name="My stretch"))
-        s.add(Routine(name="Hips 1", series="Hip Course", position=0))
-        s.add(Routine(name="Hips 2", series="Hip Course", position=1))
+    load_yoga(d, tmp_path / "content")
     yield d
     d.engine.dispose()
 
@@ -59,16 +57,11 @@ def test_only_ticked_slots_get_prompts_at_slot_times(engine, db):
     assert len(routine_prompts(db)) == 2
 
 
-def test_slot_offers_its_course_and_names_the_slot(engine, db):
-    with db.session() as s:
-        slots = dict(s.get(Setting, "movement_slots").value)
-        slots["evening"] = {"time": "18:00", "source": "series:Hip Course"}
-        s.get(Setting, "movement_slots").value = slots
+def test_session_names_the_slot(engine, db):
     tick(db, (DAY, "evening"))
     engine.plan_day(DAY)
     (pid, msg), = engine.due(at(DAY, "18:00"))
-    assert msg.text.startswith("<b>Movement (evening): Hips 1</b>")
-
+    assert msg.text.startswith("<b>Yoga (evening)</b>")
 
 def test_replan_adds_a_newly_ticked_slot_but_keeps_the_sent_one(engine, db):
     tick(db, (DAY, "morning"))
@@ -115,14 +108,12 @@ def test_save_changes_only_editable_slots(db):
     assert cells == {(date(2026, 10, 1), "morning"), (DAY, "morning"), (DAY, "evening"), (date(2026, 10, 30), "night")}
 
 
-def test_first_start_ticks_mornings_to_month_end_once_at_the_old_time(db):
-    with db.session() as s:
-        s.get(Setting, "prompt_times").value = dict(s.get(Setting, "prompt_times").value, movement_routine="07:15")
+def test_first_start_ticks_mornings_to_month_end_once(db):
     seed_movement_plan(db, DAY)
     with db.session() as s:
         days = sorted(p.day for p in s.scalars(select(MovementPlan)))
         assert days[0] == DAY and days[-1] == date(2026, 10, 31) and len(days) == 11
-        assert s.get(Setting, "movement_slots").value["morning"]["time"] == "07:15"
+        assert s.get(Setting, "movement_slots").value["morning"] == {"time": "06:30"}
         s.execute(MovementPlan.__table__.delete())
     seed_movement_plan(db, DAY)  # already done: an empty plan stays empty
     with db.session() as s:

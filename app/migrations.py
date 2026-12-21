@@ -5,6 +5,7 @@ An existing one gets each pending migration in order, inside one transaction, af
 copy of the file is saved next to it (`<db>.pre-v<N>.bak`).
 """
 
+import json
 import logging
 import sqlite3
 from collections.abc import Callable
@@ -26,6 +27,28 @@ def _create_table_sql(engine: Engine, name: str) -> list[str]:
     return stmts
 
 
+def _tables(cur: sqlite3.Cursor) -> set[str]:
+    return {r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+
+def _columns(cur: sqlite3.Cursor, table: str) -> list[str]:
+    return [row[1] for row in cur.execute(f"PRAGMA table_info({table})")]
+
+
+def _rebuild(cur: sqlite3.Cursor, engine: Engine, table: str) -> None:
+    """Recreate a table from the current model, keeping the rows and the columns both share."""
+    keep = [c for c in _columns(cur, table) if c in Base.metadata.tables[table].columns]
+    for (ix,) in cur.execute("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL",
+                             (table,)).fetchall():
+        cur.execute(f"DROP INDEX {ix}")
+    cur.execute(f"ALTER TABLE {table} RENAME TO {table}_old")
+    for sql in _create_table_sql(engine, table):
+        cur.execute(sql)
+    cols = ", ".join(keep)
+    cur.execute(f"INSERT INTO {table} ({cols}) SELECT {cols} FROM {table}_old")
+    cur.execute(f"DROP TABLE {table}_old")
+
+
 def _m001_courses(cur: sqlite3.Cursor, engine: Engine) -> None:
     """Paths contain courses; hobby elements become projects; links on routines."""
     for table in ("learning_path", "path_step", "flashcard", "hobby_element", "schedule_rule"):
@@ -39,15 +62,9 @@ def _m001_courses(cur: sqlite3.Cursor, engine: Engine) -> None:
     cur.execute("ALTER TABLE routine ADD COLUMN notes TEXT")
     cur.execute("ALTER TABLE routine_step ADD COLUMN url VARCHAR(500)")
 
-    # log_entry swaps path/element columns for course/project ones: rebuild, keeping rows.
-    keep = "id, created_at, area, prompt_id, label, routine_id, hobby_id, outcome, duration_min, rating, note"
-    cur.execute("DROP INDEX IF EXISTS ix_log_entry_created_at")
-    cur.execute("ALTER TABLE log_entry RENAME TO log_entry_v0")
-    for sql in _create_table_sql(engine, "log_entry"):
-        cur.execute(sql)
-    cur.execute(f"INSERT INTO log_entry ({keep}) SELECT {keep} FROM log_entry_v0")
-    cur.execute("DROP TABLE log_entry_v0")
-    # New tables (course, course_step, hobby_project, ...) are created by create_all afterwards.
+    # log_entry drops its path/element columns: rebuild, keeping rows. (It's rebuilt from the
+    # current model, which since v6 has no course or hobby columns either.)
+    _rebuild(cur, engine, "log_entry")
 
 
 def _m002_source_keys(cur: sqlite3.Cursor, engine: Engine) -> None:
@@ -103,12 +120,47 @@ def _m005_routine_series(cur: sqlite3.Cursor, engine: Engine) -> None:
     cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_routine_source_key ON routine (source_key)")
 
 
+REMOVED_TABLES = ("schedule_rule", "flashcard", "hobby_project", "hobby", "course_step", "course",
+                  "learning_path", "micro_move", "routine_step", "routine")
+REMOVED_SETTINGS = ("work_days", "work_hours", "prompt_times", "micro_move_interval_min",
+                    "distraction_checks_per_day", "learning_ratio", "focus_block_default_min", "weekly_summary")
+
+
+def _m006_yoga_only(cur: sqlite3.Cursor, engine: Engine) -> None:
+    """la-vie becomes a yoga service: learning paths, courses, O'Reilly events, hobbies, focus
+    prompts, desk breaks, movement routines and course lessons (DailyOM) and the weekly summary
+    go, with their prompts and answers. Movement prompts and their answers (the Movement plan's
+    history) stay. The yoga_pose table is created by create_all afterwards."""
+    tables = _tables(cur)
+    if {"prompt", "log_entry"} <= tables:
+        gone = "SELECT id FROM prompt WHERE area != 'movement' OR kind = 'micro_move'"
+        cur.execute(f"DELETE FROM log_entry WHERE area != 'movement' OR prompt_id IN ({gone})")
+        cur.execute(f"DELETE FROM prompt WHERE id IN ({gone})")
+        # /log entries: no longer shown or made anywhere.
+        cur.execute("DELETE FROM log_entry WHERE prompt_id IS NULL")
+    if "pause" in tables:
+        cur.execute("DELETE FROM pause WHERE area IS NOT NULL AND area != 'movement'")
+        cur.execute("UPDATE pause SET area = NULL")
+    for table in REMOVED_TABLES:
+        cur.execute(f"DROP TABLE IF EXISTS {table}")
+    if "log_entry" in tables and set(_columns(cur, "log_entry")) - set(Base.metadata.tables["log_entry"].columns.keys()):
+        _rebuild(cur, engine, "log_entry")
+    if "setting" in tables:
+        cur.execute(f"DELETE FROM setting WHERE key IN ({', '.join('?' * len(REMOVED_SETTINGS))})", REMOVED_SETTINGS)
+        row = cur.execute("SELECT value FROM setting WHERE key = 'movement_slots'").fetchone()
+        if row:
+            # Every slot now offers yoga: keep only the times.
+            slots = {name: {"time": slot["time"]} for name, slot in json.loads(row[0]).items()}
+            cur.execute("UPDATE setting SET value = ? WHERE key = 'movement_slots'", (json.dumps(slots),))
+
+
 MIGRATIONS: list[tuple[int, Callable[[sqlite3.Cursor, Engine], None]]] = [
     (1, _m001_courses),
     (2, _m002_source_keys),
     (3, _m003_events),
     (4, _m004_event_time),
     (5, _m005_routine_series),
+    (6, _m006_yoga_only),
 ]
 LATEST = MIGRATIONS[-1][0]
 
@@ -127,7 +179,7 @@ def _stamp(cur: sqlite3.Cursor, version: int) -> None:
 def migrate(engine: Engine) -> None:
     from app import models  # noqa: F401  (register tables)
 
-    fresh = "routine" not in inspect(engine).get_table_names()
+    fresh = "prompt" not in inspect(engine).get_table_names()  # in every schema since v0
     db_file = Path(engine.url.database)
 
     raw = sqlite3.connect(db_file, isolation_level=None)

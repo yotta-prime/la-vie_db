@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 
-from telegram import BotCommand, ForceReply, InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, Update
 from telegram.constants import ParseMode
 from telegram.error import BadRequest
 from telegram.request import HTTPXRequest
@@ -29,29 +29,23 @@ POLL_STALE_SECONDS = 120  # /health reports "stale" after this
 POLL_RESTART_SECONDS = 600  # the watchdog restarts the app after this
 
 COMMANDS = [
-    ("status", "Today's remaining prompts, pauses and streaks"),
-    ("summary", "This week so far"),
-    ("focus", "Start a focus block: /focus 50"),
-    ("log", "Log something: /log run 30m"),
-    ("pause", "Pause prompts: /pause hobby 2d"),
-    ("resume", "Resume prompts: /resume [area]"),
-    ("oreilly", "O'Reilly events: to watch, upcoming, courses"),
+    ("status", "Today's remaining yoga sessions and pauses"),
+    ("pause", "Pause yoga prompts: /pause 2d"),
+    ("resume", "Resume prompts"),
     ("health", "Version and connection check"),
     ("help", "What I can do"),
 ]
 
 HELP = (
-    "<b>la-vie</b> sends prompts through the day. Tap the buttons to log, "
-    "or reply to a question.\n\n"
-    "/status: what's still to come today, pauses, streaks\n"
-    "/summary: this week so far (sent automatically on Sunday evening)\n"
-    "/oreilly: O'Reilly events: recordings to watch, upcoming, paths and courses\n"
-    "/focus [min]: start a focus block (default 25)\n"
-    "/log &lt;what&gt; [duration]: log something, e.g. <code>/log run 30m</code>\n"
-    "/pause [area|all] [duration]: e.g. <code>/pause</code>, <code>/pause hobby 2d</code>\n"
-    "/resume [area]: undo a pause\n"
+    "<b>la-vie</b> sends a yoga session at the times ticked on the Movement plan. Each session is one "
+    "card that changes as you tap: every pose comes after a short warm-up, with its picture and "
+    "instructions. ◀ Back / Next ▶ move through it, the level buttons switch between Beginner, "
+    "Intermediate and Advanced, and ✓ Finished or Stop here logs it.\n\n"
+    "/status: what's still to come today, and pauses\n"
+    "/pause [duration]: e.g. <code>/pause</code> or <code>/pause 2d</code>\n"
+    "/resume: undo a pause\n"
     "/health: deployed version and connection check\n\n"
-    "Areas: movement, focus, learning, hobby. Quiet hours are respected."
+    "Quiet hours are respected."
 )
 
 
@@ -147,12 +141,8 @@ class Bot:
         if self.engine is not None:
             app.add_handler(CommandHandler("help", self._help, filters=owner))
             app.add_handler(CommandHandler("status", self._status, filters=owner))
-            app.add_handler(CommandHandler("summary", self._summary, filters=owner))
-            app.add_handler(CommandHandler("oreilly", self._oreilly, filters=owner))
-            app.add_handler(CommandHandler("focus", self._focus, filters=owner))
             app.add_handler(CommandHandler("pause", self._pause, filters=owner))
             app.add_handler(CommandHandler("resume", self._resume, filters=owner))
-            app.add_handler(CommandHandler("log", self._log, filters=owner))
             app.add_handler(CallbackQueryHandler(self._callback))
             app.add_handler(MessageHandler(owner & filters.TEXT & ~filters.COMMAND, self._text))
         app.add_error_handler(self._error)
@@ -196,10 +186,18 @@ class Bot:
         if not self.ready:
             log.info("Not sent (bot not ready): %s", msg.text)
             return None
-        markup = ForceReply(selective=True) if msg.force_reply else _markup(msg.buttons)
-        sent = await self.app.bot.send_message(
-            self.settings.telegram_owner_chat_id, msg.text, parse_mode=ParseMode.HTML, reply_markup=markup
-        )
+        chat, markup = self.settings.telegram_owner_chat_id, _markup(msg.buttons)
+        if msg.photo:
+            try:
+                with open(msg.photo, "rb") as f:
+                    sent = await self.app.bot.send_photo(
+                        chat, f, caption=msg.text, parse_mode=ParseMode.HTML, reply_markup=markup
+                    )
+                return sent.message_id
+            except Exception:
+                # A missing or rejected picture must not stall a yoga session: send the text alone.
+                log.exception("Failed to send photo %s; sending the text only", msg.photo)
+        sent = await self.app.bot.send_message(chat, msg.text, parse_mode=ParseMode.HTML, reply_markup=markup)
         return sent.message_id
 
     def check_polling(self, restart: Callable[[], None]) -> None:
@@ -265,25 +263,11 @@ class Bot:
     async def _status(self, update: Update, _ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_html(self.engine.status(now_utc()))
 
-    async def _summary(self, update: Update, _ctx: ContextTypes.DEFAULT_TYPE) -> None:
-        await update.message.reply_html(self.engine.summary(now_utc()))
-
-    async def _oreilly(self, update: Update, _ctx: ContextTypes.DEFAULT_TYPE) -> None:
-        _, msg = self.engine.oreilly("o:home", now_utc())
-        await update.message.reply_html(msg.text, reply_markup=_markup(msg.buttons))
-
-    async def _focus(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-        await update.message.reply_html(self.engine.start_focus(ctx.args, now_utc()))
-
     async def _pause(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_html(self.engine.pause(ctx.args, now_utc()))
 
     async def _resume(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_html(self.engine.resume(ctx.args, now_utc()))
-
-    async def _log(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-        text, buttons = self.engine.log(ctx.args, now_utc())
-        await update.message.reply_html(text, reply_markup=_markup(buttons))
 
     async def _text(self, update: Update, _ctx: ContextTypes.DEFAULT_TYPE) -> None:
         reply_to = update.message.reply_to_message
@@ -298,40 +282,36 @@ class Bot:
             await query.answer()
             return
         kind, *parts = (query.data or "").split(":")
-        now = now_utc()
-
-        if kind == "o":
-            toast, msg = self.engine.oreilly(query.data, now)
-            await query.answer(toast)
-            if msg is not None:
-                try:
-                    await query.edit_message_text(
-                        msg.text, parse_mode=ParseMode.HTML, reply_markup=_markup(msg.buttons)
-                    )
-                except BadRequest as e:  # e.g. "message is not modified"
-                    log.debug("edit failed: %s", e)
-            return
-
-        if kind == "l" and len(parts) == 2:
-            await query.answer()
-            await query.edit_message_text(self.engine.finish_log(parts[0], parts[1], now), parse_mode=ParseMode.HTML)
-            return
-
         if kind != "p" or len(parts) != 2 or not parts[0].isdigit():
-            await query.answer()
+            await query.answer()  # e.g. buttons from features la-vie no longer has
             return
 
-        result = self.engine.handle_action(int(parts[0]), parts[1], now)
+        result = self.engine.handle_action(int(parts[0]), parts[1], now_utc())
         await query.answer(result.toast)
         if result.edit:
-            try:
-                await query.edit_message_text(
-                    result.edit.text, parse_mode=ParseMode.HTML, reply_markup=_markup(result.edit.buttons)
-                )
-            except BadRequest as e:  # e.g. "message is not modified"
-                log.debug("edit failed: %s", e)
-        for text in result.extra:
-            await self.send(text)
+            await self.edit_card(query, result.edit)
+
+    async def edit_card(self, query, card: Outgoing) -> None:
+        """Turn the pressed yoga card into its next state: on a photo card, swap the picture (if
+        the card names a new one) or just the caption; on a text card, the text."""
+        markup = _markup(card.buttons)
+        try:
+            if query.message.photo and card.photo:
+                try:
+                    with open(card.photo, "rb") as f:
+                        await query.edit_message_media(
+                            InputMediaPhoto(f, caption=card.text, parse_mode=ParseMode.HTML), reply_markup=markup)
+                    return
+                except BadRequest:
+                    raise
+                except Exception:  # unreadable picture: keep the old one, change the words
+                    log.exception("Failed to swap the picture to %s", card.photo)
+            if query.message.photo:
+                await query.edit_message_caption(card.text, parse_mode=ParseMode.HTML, reply_markup=markup)
+            else:
+                await query.edit_message_text(card.text, parse_mode=ParseMode.HTML, reply_markup=markup)
+        except BadRequest as e:  # e.g. "message is not modified"
+            log.debug("edit failed: %s", e)
 
     async def _error(self, update: object, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         log.error("Bot error", exc_info=ctx.error)

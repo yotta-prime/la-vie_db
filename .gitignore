@@ -10,3 +10,6 @@ __pycache__/
 
 # Local screenshots and notes for troubleshooting (not published)
 debug/
+
+# Paid source material (e.g. the yoga workbook): its content goes only to the private data folder
+docs/*.pdf

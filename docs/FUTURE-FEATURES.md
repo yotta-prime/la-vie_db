@@ -3,9 +3,21 @@
 The running to-do list between sessions. Newest decisions first; tick items off (or delete them) as they're done.
 Design review and the original top-ten: [REVIEW-2026-10.md](REVIEW-2026-10.md).
 
-_Last updated 25 Oct 2026._
+_Last updated 21 Dec 2026. la-vie is now **yoga only** (sessions through the 15-pose sequence, one live Telegram card);
+focus, learning, hobbies, O'Reilly, DailyOM lessons, `/log`, Answers and Trends were removed, and items about them are
+gone from this list._
 
 ## Next up
+
+### Yoga: first week of use
+
+- **Tick the Movement plan**: nothing has been ticked since early November, so no sessions go out until slots are
+  ticked (Plan page → **All** under Morning, or tick days by hand).
+- **Poses per session**: default 5 (about 15 min); change on the Yoga page.
+- **Feedback** after a few sessions on the warm-ups, the order and the card (all in `content/yoga.yaml` / the engine).
+- Possible next: a "skip this pose" button; a pose's cues on a separate button when the instructions fill the card
+  (Upward Dog; Triangle at Beginner); a simple history page of sessions done, if missed.
+- The old `dailyom.yaml` in the NAS data folder is no longer read: delete it, or keep it as a record.
 
 ### Nightly backups to Google Drive (TBD: user to set up in DSM)
 
@@ -26,15 +38,8 @@ Then Claude: check the 14 files arrived in Drive (Drive connector), check the ne
 and document it in DEPLOY.md.
 
 Open choices: **copy** (recommended) vs **move** (would need a change to la-vie's backup job; a failed upload would
-lose a backup); whether `data/content/dailyom.yaml` should go to the same folder (the secrets file should not).
-
-### Decisions waiting (from the 20 Oct review)
-
-- **DailyOM:** add any of the 5 courses left out (Brain Exercises, Visceral Fat, Liver plan, Fix It With Food,
-  Clear Your Home)? Keep long lessons trimmed in Telegram, or show only the start plus the video link? Pull movement
-  lists out of the Psoas lesson text by hand?
-- **Telegram O'Reilly list buttons:** status is shown by emoji colour alone (🟢🟠🟡 / 🟢⚪). Different shapes or a
-  word would fix it (WCAG 1.4.1) but changes the chosen style.
+lose a backup); whether the private `data/content/` files (yoga text and pictures) should go to the
+same folder (the secrets file should not).
 
 ### Small fixes
 
@@ -49,19 +54,12 @@ lose a backup); whether `data/content/dailyom.yaml` should go to the same folder
 - healthchecks.io account and `HEARTBEAT_URL` in the NAS secrets file (top-ten #3, remaining half).
 - Hyper Backup / restore drill (top-ten #4): partly covered by the Google Drive copy above; a restore drill is still
   worth doing once.
-- Event times for the 13 and 15 Oct O'Reilly events (admin O'Reilly page).
-- Gmail address and app password for the O'Reilly email importer (typed into the NAS secrets file by the user).
-- Yes / no on using the Claude API for the Radar summary.
-
-## Feature backlog (from the top ten)
+## Feature backlog (from the top ten, still relevant after v2)
 
 - **#5** Build images in CI (GHCR); the NAS pulls a tag instead of building.
-- **#6 remainder:** calendar heatmaps per area, course/path progress bars, O'Reilly backlog burndown, chart in the
-  Sunday summary.
-- **#7** After "✓ Watched", ask for 1–3 takeaways and turn chosen ones into FSRS flashcards.
-- **#8** Private calendar feed (ICS) of events and planned sessions.
-- **#9** Adaptive nudges: answer rate by prompt type and time, with suggested changes in the weekly summary.
+- **#6 remainder:** a calendar heatmap of yoga days.
+- **#8** Private calendar feed (ICS) of planned yoga sessions.
+- **#9** Adaptive nudges: answer rate by slot and time, with suggested changes.
 - **#10** Tighten the trust boundary: tested-branch deploy plus read-only deploy key before making the repo private.
-- O'Reilly email importer (dedicated inbox → event and recording updates).
-- Honourable mentions: Tailscale remote access, persist `/log` pending state, `/undo`, per-area quiet hours, PWA
-  shortcut.
+- Honourable mentions: Tailscale remote access, `/undo`, PWA shortcut.
+- Dropped with v2: weekly summary, streaks, FSRS flashcards, O'Reilly email importer and Radar summary, DailyOM.

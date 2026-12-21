@@ -39,34 +39,26 @@
   html { scroll-padding-bottom: 72px; }  /* keyboard focus never lands under the sticky save bar (WCAG 2.4.11) */
 </style>
 
-<p><a href="/admin/movement">← Movement</a></p>
 <h1>Movement plan</h1>
-<p class="muted">Tick the slots that should get a movement prompt in Telegram. Each day's prompts are planned just after
-  midnight, and saving re-plans the rest of today. Past slots show how they went.</p>
+<p class="muted">Tick the slots that should get a yoga session in Telegram (what each session holds is set on the
+  <a href="/admin/yoga">Yoga</a> page). Each day's sessions are planned just after midnight, and saving re-plans the rest
+  of today. Past slots show how they went.</p>
 
 <section>
-  <h2>Slots</h2>
+  <h2>Slot times</h2>
   <form method="post" action="/admin/movement/slots">
     <input type="hidden" name="month" value="{{ month }}">
     <div class="slots">
-      <span></span><strong class="muted">Time</strong><strong class="muted">Offers</strong>
       {% for slot, label in slot_labels.items() %}
         {% set cur = slots.get(slot, {}) %}
         <label for="{{ slot }}_time">{{ label }}</label>
         <input id="{{ slot }}_time" type="time" aria-label="{{ label }} time" name="{{ slot }}_time" value="{{ cur.time }}" required>
-        <select name="{{ slot }}_source" aria-label="What the {{ label|lower }} slot offers">
-          <option value="rotation" {{ 'selected' if cur.source == 'rotation' }}>Rotation</option>
-          <option value="own" {{ 'selected' if cur.source == 'own' }}>Your own routines</option>
-          {% for c in courses %}
-          <option value="series:{{ c }}" {{ 'selected' if cur.source == 'series:' ~ c }}>Course: {{ c }}</option>
-          {% endfor %}
-        </select>
+        <span></span>
       {% endfor %}
     </div>
-    <div class="actions"><button class="primary">Save slots</button></div>
+    <div class="actions"><button class="primary">Save times</button></div>
   </form>
-  <p class="muted"><b>Rotation</b>: your own routines and course lessons take turns. <b>Course</b>: that course's lessons, in order.
-    Quiet hours (Settings) hold back anything inside them, so keep the night slot before they start.</p>
+  <p class="muted">Quiet hours (Settings) hold back anything inside them, so keep the night slot before they start.</p>
 </section>
 
 <section>

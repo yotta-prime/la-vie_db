@@ -107,6 +107,60 @@ def test_announce_start_sends_version_and_survives_failure(monkeypatch):
     asyncio.run(bot.announce_start())  # logged, not raised
 
 
+def test_send_photo_and_fallback_to_text(tmp_path):
+    from app.engine import Outgoing
+
+    calls = []
+
+    class FakeTelegram:
+        async def send_photo(self, chat, photo, caption, parse_mode, reply_markup):
+            calls.append(("photo", caption, photo.read()))
+            return SimpleNamespace(message_id=1)
+
+        async def send_message(self, chat, text, parse_mode, reply_markup):
+            calls.append(("text", text))
+            return SimpleNamespace(message_id=2)
+
+    bot = Bot(Settings(telegram_bot_token="x", telegram_owner_chat_id=5))
+    bot.app = SimpleNamespace(bot=FakeTelegram())
+    pic = tmp_path / "pose.png"
+    pic.write_bytes(b"png")
+    assert asyncio.run(bot.send(Outgoing("Mountain", photo=str(pic)))) == 1
+    assert asyncio.run(bot.send(Outgoing("Missing", photo=str(tmp_path / "gone.png")))) == 2  # text instead
+    assert asyncio.run(bot.send("plain")) == 2
+    assert calls == [("photo", "Mountain", b"png"), ("text", "Missing"), ("text", "plain")]
+
+
+def test_edit_card_swaps_picture_caption_or_text(tmp_path):
+    from app.engine import Button, Outgoing
+
+    calls = []
+
+    class Query:
+        def __init__(self, photo):
+            self.message = SimpleNamespace(photo=photo)
+
+        async def edit_message_media(self, media, reply_markup):
+            calls.append(("media", media.caption, media.media is not None, len(reply_markup.inline_keyboard)))
+
+        async def edit_message_caption(self, caption, parse_mode, reply_markup):
+            calls.append(("caption", caption))
+
+        async def edit_message_text(self, text, parse_mode, reply_markup):
+            calls.append(("text", text))
+
+    bot = Bot(Settings(telegram_bot_token="x", telegram_owner_chat_id=5))
+    pic = tmp_path / "pose.png"
+    pic.write_bytes(b"\x89PNG\r\n\x1a\n")
+    card = Outgoing("Mountain", [[Button("Next", "p:1:y2")]], photo=str(pic))
+    asyncio.run(bot.edit_card(Query(photo=[1]), card))
+    asyncio.run(bot.edit_card(Query(photo=[1]), Outgoing("Same picture")))
+    asyncio.run(bot.edit_card(Query(photo=[1]), Outgoing("Picture gone", photo=str(tmp_path / "gone.png"))))
+    asyncio.run(bot.edit_card(Query(photo=None), Outgoing("Text card")))
+    assert calls == [("media", "Mountain", True, 1), ("caption", "Same picture"), ("caption", "Picture gone"),
+                     ("text", "Text card")]
+
+
 def test_heartbeat_ping(monkeypatch):
     import httpx
 

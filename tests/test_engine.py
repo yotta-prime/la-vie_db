@@ -1,37 +1,21 @@
 import random
+import re
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import select
 
+from app import selection as sel
 from app.db import Database
-from app.defaults import seed_content, seed_settings
-from app.engine import Engine
-from app.models import (
-    Area,
-    Category,
-    Course,
-    CourseKind,
-    CourseStep,
-    Hobby,
-    HobbyProject,
-    LearningPath,
-    LogEntry,
-    PickMethod,
-    Prompt,
-    PromptStatus,
-    Routine,
-    RoutineStep,
-    ScheduleRule,
-    Setting,
-)
+from app.defaults import seed_settings
+from app.engine import CARD_MAX, Engine, visible_len
+from app.models import LogEntry, Outcome, Prompt, PromptStatus, Setting, YogaPose
 from app.timeutil import in_window, parse_duration
-from tests.conftest import tick_mornings
+from tests.conftest import load_yoga, tick_mornings
 
 TZ = ZoneInfo("Europe/London")
 MONDAY = date(2026, 10, 5)
-SATURDAY = date(2026, 10, 10)
 
 
 def at(day: date, hhmm: str) -> datetime:
@@ -54,20 +38,43 @@ def engine(db):
     return Engine(db, TZ, random.Random(1))
 
 
-def prompts(db, kind=None):
+def set_yoga(db, **kw):
     with db.session() as s:
-        q = select(Prompt).order_by(Prompt.scheduled_for)
-        if kind:
-            q = q.where(Prompt.kind == kind)
-        return s.scalars(q).all()
+        row = s.get(Setting, "yoga")
+        row.value = {**row.value, **kw}
 
 
-def send_due(engine, now):
-    """Simulate the bot: render due prompts and mark them sent with fake message ids."""
-    out = engine.due(now)
-    for i, (pid, _) in enumerate(out):
-        engine.mark_sent(pid, 1000 + pid, now)
-    return out
+@pytest.fixture
+def yoga(db, tmp_path):
+    """The three test poses, all in one session."""
+    load_yoga(db, tmp_path / "content")
+    set_yoga(db, poses_per_session=0)
+    return db
+
+
+def prompts(db):
+    with db.session() as s:
+        return s.scalars(select(Prompt).order_by(Prompt.scheduled_for)).all()
+
+
+def logs(db):
+    with db.session() as s:
+        return s.scalars(select(LogEntry).order_by(LogEntry.id)).all()
+
+
+def start(engine, day=MONDAY):
+    engine.plan_day(day)
+    (pid, msg), = engine.due(at(day, "06:30"))
+    engine.mark_sent(pid, 1000 + pid, at(day, "06:30"))
+    return pid, msg
+
+
+def data(msg):
+    return [[b.data for b in row] for row in msg.buttons]
+
+
+def labels(msg):
+    return [[b.label for b in row] for row in msg.buttons]
 
 
 # --- helpers ------------------------------------------------------------------
@@ -76,300 +83,195 @@ def send_due(engine, now):
 def test_time_helpers():
     assert parse_duration("1h30m") == timedelta(hours=1, minutes=30)
     assert parse_duration("2d") == timedelta(days=2)
-    assert parse_duration("45min") == timedelta(minutes=45)
     assert parse_duration("guitar") is None
     assert in_window(time(23), time(21), time(6))
-    assert in_window(time(5, 59), time(21), time(6))
     assert not in_window(time(6), time(21), time(6))
 
 
 # --- planning -----------------------------------------------------------------
 
 
-def test_plan_weekday(engine, db):
-    assert engine.plan_day(MONDAY) == 14
+def test_plan_has_only_ticked_slots(engine, db):
+    assert engine.plan_day(MONDAY) == 1
     assert engine.plan_day(MONDAY) == 0  # idempotent
-
-    kinds = [p.kind for p in prompts(db)]
-    assert kinds.count("micro_move") == 7  # 10:00..16:00
-    assert kinds.count("distraction") == 2
-    routine = prompts(db, "routine")[0]
-    assert routine.scheduled_for == at(MONDAY, "06:30")  # 05:30 UTC in BST
-
-
-def test_plan_weekend_has_no_work_prompts(engine, db):
-    assert engine.plan_day(SATURDAY) == 3
-    assert {p.kind for p in prompts(db)} == {"routine", "learning", "hobby"}
+    (p,) = prompts(db)
+    assert (p.payload, p.scheduled_for) == ({"slot": "morning"}, at(MONDAY, "06:30"))
 
 
 def test_plan_skips_quiet_hours(engine, db):
     with db.session() as s:
-        times = dict(s.get(Setting, "prompt_times").value)
-        times["focus_reflection"] = "21:30"
-        s.get(Setting, "prompt_times").value = times
-    engine.plan_day(MONDAY)
-    assert prompts(db, "reflection") == []
+        s.get(Setting, "quiet_hours").value = {"start": "21:00", "end": "07:00"}
+    assert engine.plan_day(MONDAY) == 0
 
 
 def test_plan_across_dst_change(engine, db):
-    # Clocks go back on Sunday 25 Oct 2026; 06:30 local is then 06:30 UTC.
-    engine.plan_day(date(2026, 10, 26))
-    assert prompts(db, "routine")[0].scheduled_for == datetime(2026, 10, 26, 6, 30, tzinfo=timezone.utc)
+    engine.plan_day(date(2026, 10, 26))  # clocks went back on 25 Oct
+    assert prompts(db)[0].scheduled_for == datetime(2026, 10, 26, 6, 30, tzinfo=timezone.utc)
 
 
-# --- movement -----------------------------------------------------------------
-
-
-def test_routine_prompt_done_logs_and_streaks(engine, db):
-    seed_content(db)
-    engine.plan_day(MONDAY)
-    out = send_due(engine, at(MONDAY, "06:31"))
-    assert len(out) == 1
-    pid, msg = out[0]
-    assert "Morning mobility" in msg.text and "1. Cat-cow" in msg.text
-
-    res = engine.handle_action(pid, "done", at(MONDAY, "06:45"))
-    assert "Done" in res.edit.text and "streak 1 day" in res.edit.text
-    assert engine.handle_action(pid, "done", at(MONDAY, "06:46")).toast == "Already logged."
-
-    with db.session() as s:
-        entry = s.scalar(select(LogEntry))
-        assert entry.routine_id is not None and entry.area == Area.MOVEMENT
-
-
-def test_missed_prompts_expire(engine, db):
-    seed_content(db)
+def test_missed_sessions_expire_and_pauses_skip(engine, yoga):
     engine.plan_day(MONDAY)
     assert engine.due(at(MONDAY, "07:10")) == []
-    assert prompts(db, "routine")[0].status == PromptStatus.EXPIRED
+    assert prompts(yoga)[0].status == PromptStatus.EXPIRED
+    engine.plan_day(MONDAY + timedelta(1))
+    assert engine.pause(["2d"], at(MONDAY, "08:00")) == "Paused until Wed 08:00."
+    assert engine.due(at(MONDAY + timedelta(1), "06:31")) == []
+    assert prompts(yoga)[1].status == PromptStatus.SKIPPED
+    assert engine.resume([], at(MONDAY, "09:00")) == "Resumed."
+    assert engine.pause(["hobby"], at(MONDAY, "09:01")).startswith("Usage")
 
 
-def test_pause_and_resume(engine, db):
-    seed_content(db)
+def test_no_poses_loaded_sends_nothing(engine, db):
     engine.plan_day(MONDAY)
-    assert "Paused movement" in engine.pause(["movement", "2d"], at(MONDAY, "06:00"))
-    assert engine.due(at(MONDAY, "06:31")) == []
-    assert prompts(db, "routine")[0].status == PromptStatus.SKIPPED
-    assert engine.resume(["movement"], at(MONDAY, "06:40")) == "Resumed movement."
+    assert engine.due(at(MONDAY, "06:30")) == []
+    assert prompts(db)[0].status == PromptStatus.SKIPPED
 
 
-# --- focus --------------------------------------------------------------------
+# --- the live card ------------------------------------------------------------
 
 
-def test_intention_reply_feeds_reflection(engine, db):
-    engine.plan_day(MONDAY)
-    (pid, msg), = send_due(engine, at(MONDAY, "08:00"))
-    assert msg.force_reply
-    assert engine.handle_text("Finish the report", 1000 + pid, at(MONDAY, "08:05")) == "Noted."
-
-    _, reflection = next(
-        (p, m) for p, m in engine.due(at(MONDAY, "20:30")) if "End of day" in m.text
-    )
-    assert "Finish the report" in reflection.text
+def test_intro_card_with_the_first_picture(engine, yoga):
+    pid, msg = start(engine)
+    assert msg.text.startswith("<b>Yoga (morning)</b>\n3 poses, each after a short warm-up · about 9 min")
+    assert "1. Easy Seated Pose\n2. Mountain Pose\n3. Corpse Pose" in msg.text
+    assert "Instructions: Beginner" in msg.text
+    assert msg.photo.endswith("01.png")
+    assert data(msg) == [[f"p:{pid}:y1", f"p:{pid}:skip"]]
 
 
-def test_unaddressed_text_attaches_to_recent_question(engine, db):
-    engine.plan_day(MONDAY)
-    send_due(engine, at(MONDAY, "08:00"))
-    assert engine.handle_text("Emails", None, at(MONDAY, "09:00")) == "Noted."
-    assert engine.handle_text("hello?", None, at(MONDAY, "13:00")).startswith("Not sure")
+def test_warmup_then_pose_on_the_same_card(engine, yoga):
+    pid, _ = start(engine)
+    warm = engine.handle_action(pid, "y1", at(MONDAY, "06:31")).edit
+    assert warm.text.startswith("<i>Step 1 of 6</i>\n<b>Warm-up 1/3</b> · before Easy Seated Pose")
+    assert "• Warm-up A for Easy Seated Pose\n• Warm-up B for Easy Seated Pose" in warm.text
+    assert warm.photo is None  # the intro already shows pose 1's picture
+    assert data(warm) == [[f"p:{pid}:y2"], [f"p:{pid}:stop"]]  # no Back on the first step
+
+    pose = engine.handle_action(pid, "y2", at(MONDAY, "06:32")).edit
+    assert pose.photo is None
+    assert "<b>1/3 · Easy Seated Pose</b> <i>(Easy Seated Pose (Sanskrit))</i>\nHold: 5 breaths" in pose.text
+    assert "<b>Beginner</b>\nSit tall and breathe." in pose.text and "Lengthen more." not in pose.text
+    assert "• Relax your jaw" in pose.text
+    assert labels(pose) == [["✓ Beginner", "Intermediate", "Advanced"], ["◀ Back", "Next: warm-up ▶"], ["Stop here"]]
+
+    warm2 = engine.handle_action(pid, "y3", at(MONDAY, "06:34")).edit
+    assert warm2.photo.endswith("02.png")  # the next pose's picture comes with its warm-up
+    assert labels(warm2)[0] == ["◀ Back", "Next: Mountain Pose ▶"]
 
 
-def test_reflection_rating_then_note(engine, db):
-    engine.plan_day(MONDAY)
-    pid = prompts(db, "reflection")[0].id
-    send_due(engine, at(MONDAY, "20:30"))
-    res = engine.handle_action(pid, "r4", at(MONDAY, "20:31"))
-    assert "Focus 4/5" in res.edit.text
-    engine.handle_text("Good morning, slow afternoon", 1000 + pid, at(MONDAY, "20:32"))
-    with db.session() as s:
-        e = s.scalar(select(LogEntry).where(LogEntry.prompt_id == pid))
-        assert e.rating == 4 and "slow afternoon" in e.note
+def test_level_buttons_switch_and_are_remembered(engine, yoga):
+    pid, _ = start(engine)
+    engine.handle_action(pid, "y1", at(MONDAY, "06:31"))
+    engine.handle_action(pid, "y2", at(MONDAY, "06:31"))
+    card = engine.handle_action(pid, "L1", at(MONDAY, "06:32")).edit
+    assert "<b>Intermediate</b>\nLengthen more." in card.text and card.photo is None
+    assert labels(card)[0] == ["Beginner", "✓ Intermediate", "Advanced"]
+    assert engine.handle_action(pid, "L1", at(MONDAY, "06:32")).toast == "Showing Intermediate."
+    with yoga.session() as s:
+        assert s.get(Setting, "yoga").value["level"] == "Intermediate"
+    engine.handle_action(pid, "y3", at(MONDAY, "06:35"))
+    nxt = engine.handle_action(pid, "y4", at(MONDAY, "06:35")).edit  # Mountain, same level
+    assert "<b>Intermediate</b>" in nxt.text
 
 
-def test_focus_block_ignores_quiet_hours(engine, db):
-    now = at(MONDAY, "20:50")
-    assert "ends 21:15" in engine.start_focus(["25"], now)
-    out = send_due(engine, at(MONDAY, "21:15"))
-    assert len(out) == 1 and "25 min" in out[0][1].text
-    engine.handle_action(out[0][0], "done", at(MONDAY, "21:16"))
-    with db.session() as s:
-        assert s.scalar(select(LogEntry.duration_min)) == 25
+def test_back_double_taps_and_finish(engine, yoga):
+    pid, _ = start(engine)
+    for step in (1, 2, 3, 4):
+        engine.handle_action(pid, f"y{step}", at(MONDAY, "06:35"))
+    assert engine.handle_action(pid, "y4", at(MONDAY, "06:36")).toast == "Already here."
+    back = engine.handle_action(pid, "y3", at(MONDAY, "06:36")).edit
+    assert "Warm-up 2/3" in back.text
+    assert engine.handle_action(pid, "y9", at(MONDAY, "06:36")).toast == "Unknown step."
+    for step in (4, 5):
+        engine.handle_action(pid, f"y{step}", at(MONDAY, "06:40"))
+    last = engine.handle_action(pid, "y6", at(MONDAY, "06:45")).edit
+    assert labels(last)[-2] == ["◀ Back", "✓ Finished"]
+
+    end = engine.handle_action(pid, "done", at(MONDAY, "06:50")).edit
+    assert end.text == "<b>Yoga (morning)</b>\n✓ Done: all 3 poses. Logged." and end.buttons == []
+    (entry,) = logs(yoga)
+    assert (entry.outcome, entry.label, entry.prompt_id) == (Outcome.DONE, "Yoga: 3 of 3 poses", pid)
+    assert engine.handle_action(pid, "y1", at(MONDAY, "06:51")).toast == "Already logged."
 
 
-# --- learning -----------------------------------------------------------------
+def test_stop_counts_poses_reached_even_after_going_back(engine, yoga):
+    pid, _ = start(engine)
+    for step in (1, 2, 3, 4, 3):
+        engine.handle_action(pid, f"y{step}", at(MONDAY, "06:35"))
+    end = engine.handle_action(pid, "stop", at(MONDAY, "06:40")).edit
+    assert "Stopped after 2 of 3 poses" in end.text
+    assert (logs(yoga)[0].outcome, logs(yoga)[0].label) == (Outcome.PARTIAL, "Yoga: 2 of 3 poses")
 
 
-def learning_prompt(engine, day=MONDAY):
-    engine.plan_day(day)
-    return next((p, m) for p, m in send_due(engine, at(day, "17:30")) if "Learning" in m.text)
+def test_stop_before_any_pose_and_not_today_are_skips(engine, yoga):
+    pid, _ = start(engine)
+    engine.handle_action(pid, "y1", at(MONDAY, "06:31"))
+    assert "before the first pose" in engine.handle_action(pid, "stop", at(MONDAY, "06:32")).edit.text
+    pid2, _ = start(engine, MONDAY + timedelta(1))
+    assert "Not today" in engine.handle_action(pid2, "skip", at(MONDAY + timedelta(1), "06:31")).edit.text
+    assert [e.outcome for e in logs(yoga)] == [Outcome.SKIP, Outcome.SKIP]
 
 
-def test_learning_prefers_professional_and_completion_unlocks(engine, db):
-    with db.session() as s:
-        pro = Course(name="Kubernetes", category=Category.PROFESSIONAL, kind=CourseKind.TIME, daily_goal_min=30)
-        theory = Course(
-            name="Day Skipper theory", category=Category.HOBBY, kind=CourseKind.STEPS,
-            steps=[CourseStep(position=0, title="Final exam", url="https://example.org/exam")],
-        )
-        sailing = Hobby(name="Sailing", projects=[HobbyProject(name="Solo outing", requires_course=theory)])
-        s.add_all([pro, theory, sailing])
-
-    pid, msg = learning_prompt(engine)
-    assert "Kubernetes" in msg.text and "30 min" in msg.text
-
-    res = engine.handle_action(pid, "another", at(MONDAY, "17:31"))
-    assert "Day Skipper" in res.edit.text and "Final exam" in res.edit.text
-    assert 'href="https://example.org/exam"' in res.edit.text
-    assert engine.handle_action(pid, "another", at(MONDAY, "17:31")).toast == "No other suggestions today."
-
-    res = engine.handle_action(pid, "done", at(MONDAY, "18:30"))
-    assert "Course complete" in res.extra[0] and "Unlocked: Sailing · Solo outing" in res.extra[0]
+def test_card_without_private_file_is_text_only(engine, db, tmp_path):
+    load_yoga(db, tmp_path / "public-only", private=False)
+    set_yoga(db, poses_per_session=0)
+    pid, msg = start(engine)
+    assert msg.photo is None
+    engine.handle_action(pid, "y1", at(MONDAY, "06:31"))
+    card = engine.handle_action(pid, "y2", at(MONDAY, "06:32")).edit
+    assert card.photo is None and "instructions aren't loaded" in card.text and "Hold: 5 breaths" in card.text
+    assert labels(card)[0] == ["◀ Back", "Next: warm-up ▶"]  # no level buttons without levels
 
 
-def test_sequential_path_offers_first_unfinished_course(engine, db):
-    with db.session() as s:
-        s.add(LearningPath(
-            name="Cloud architect", category=Category.PROFESSIONAL,
-            courses=[
-                Course(name="Networking", category=Category.PROFESSIONAL, position=0,
-                       steps=[CourseStep(position=0, title="Subnets")]),
-                Course(name="Security", category=Category.PROFESSIONAL, position=1),
-            ],
-        ))
-    pid, msg = learning_prompt(engine)
-    assert "Networking" in msg.text and "Path: Cloud architect" in msg.text
-    assert engine.handle_action(pid, "another", at(MONDAY, "17:31")).toast == "No other suggestions today."
-
-    res = engine.handle_action(pid, "done", at(MONDAY, "18:00"))
-    assert "Course complete: <b>Networking</b>" in res.extra[0] and "Path complete" not in res.extra[0]
-
-    _, msg = learning_prompt(engine, MONDAY + timedelta(days=1))
-    assert "Security" in msg.text
+def test_long_instructions_fit_a_caption(engine, db, tmp_path):
+    load_yoga(db, tmp_path / "long", level_text="word " * 600)
+    set_yoga(db, poses_per_session=0)
+    pid, _ = start(engine)
+    engine.handle_action(pid, "y1", at(MONDAY, "06:31"))
+    card = engine.handle_action(pid, "y2", at(MONDAY, "06:32")).edit
+    assert visible_len(card.text) <= CARD_MAX and card.text.count("<b>") == card.text.count("</b>")
 
 
-def test_project_unlocks_when_whole_path_completes(engine, db):
-    with db.session() as s:
-        path = LearningPath(
-            name="Yachtmaster", category=Category.HOBBY,
-            courses=[Course(name="Theory", category=Category.HOBBY, steps=[CourseStep(position=0, title="Exam")])],
-        )
-        s.add_all([path, Hobby(name="Sailing", projects=[HobbyProject(name="Offshore", requires_path=path)])])
-    pid, _ = learning_prompt(engine)
-    res = engine.handle_action(pid, "done", at(MONDAY, "18:00"))
-    assert "Path complete: <b>Yachtmaster</b>" in res.extra[0]
-    assert "Unlocked: Sailing · Offshore" in res.extra[0]
+# --- sessions through the sequence --------------------------------------------
 
 
-def test_learning_balances_toward_ratio(engine, db):
-    with db.session() as s:
-        pro = Course(name="Pro", category=Category.PROFESSIONAL, kind=CourseKind.TIME)
-        hob = Course(name="Hob", category=Category.HOBBY, kind=CourseKind.TIME)
-        s.add_all([pro, hob])
-        s.flush()
-        # Six pro sessions already this week -> hobby is now furthest behind its 15%.
-        for i in range(6):
-            s.add(LogEntry(area=Area.LEARNING, course_id=pro.id, outcome="done", created_at=at(MONDAY, f"0{i}:10")))
+def test_sessions_carry_on_through_the_sequence(engine, db, tmp_path):
+    load_yoga(db, tmp_path / "c")
+    set_yoga(db, poses_per_session=2)
+    names = lambda msg: [ln.split(". ", 1)[1] for ln in msg.text.split("\n") if re.match(r"\d+\. ", ln)]  # noqa: E731
 
-    _, msg = learning_prompt(engine)
-    assert "Hob" in msg.text
+    pid, msg = start(engine)
+    assert names(msg) == ["Easy Seated Pose", "Mountain Pose"] and "part of the 3-pose sequence" in msg.text
+    for step in (1, 2, 3):  # pose 1 done, then stop
+        engine.handle_action(pid, f"y{step}", at(MONDAY, "06:35"))
+    assert "Next session starts with Mountain Pose" in engine.handle_action(pid, "stop", at(MONDAY, "06:40")).edit.text
 
+    day2 = MONDAY + timedelta(1)
+    pid, msg = start(engine, day2)
+    assert names(msg) == ["Mountain Pose", "Corpse Pose"]
+    engine.handle_action(pid, "done", at(day2, "06:50"))
+    assert "Next session starts with Easy Seated Pose" in engine.status(at(day2, "07:00"))
 
-# --- movement links -----------------------------------------------------------
-
-
-def test_routine_shows_video_links(engine, db):
-    with db.session() as s:
-        s.add(Routine(
-            name="Yoga flow", duration_min=20, url="https://www.dailyom.com/course/x",
-            steps=[RoutineStep(position=0, text="Warm-up video", url="https://youtu.be/abc")],
-        ))
-    engine.plan_day(MONDAY)
-    (_, msg), = send_due(engine, at(MONDAY, "06:30"))
-    assert 'href="https://www.dailyom.com/course/x"' in msg.text
-    assert '1. Warm-up video · <a href="https://youtu.be/abc">link</a>' in msg.text
+    pid, msg = start(engine, day2 + timedelta(1))  # wrapped round
+    assert names(msg) == ["Easy Seated Pose", "Mountain Pose"]
+    engine.handle_action(pid, "skip", at(day2 + timedelta(1), "06:40"))
+    pid, msg = start(engine, day2 + timedelta(2))  # skipping doesn't move on
+    assert names(msg)[0] == "Easy Seated Pose"
 
 
-# --- hobbies ------------------------------------------------------------------
+def test_left_out_poses_are_not_in_sessions(engine, yoga):
+    with yoga.session() as s:
+        s.scalar(select(YogaPose).where(YogaPose.name == "Mountain Pose")).active = False
+        assert [p.name for p in sel.session_poses(s, 0)] == ["Easy Seated Pose", "Corpse Pose"]
+    _, msg = start(engine)
+    assert "2 poses" in msg.text and "Mountain" not in msg.text
 
 
-def test_weekday_slots_and_locked_projects(engine, db):
-    with db.session() as s:
-        theory = Course(name="Theory", category=Category.HOBBY)
-        chess = Hobby(name="Chess")
-        guitar = Hobby(
-            name="Guitar",
-            projects=[
-                HobbyProject(name="Gig", requires_course=theory),
-                HobbyProject(name="Scales"),
-                HobbyProject(name="Old song", done_at=at(MONDAY, "00:00")),
-            ],
-        )
-        s.add_all([theory, chess, guitar])
-        s.flush()
-        s.add(ScheduleRule(hobby_id=chess.id, method=PickMethod.WEEKDAY_SLOTS, weekdays=[5]))  # Saturday only
-
-    engine.plan_day(MONDAY)
-    pid, msg = next((p, m) for p, m in send_due(engine, at(MONDAY, "19:00")) if "Hobby" in m.text)
-    assert "Guitar" in msg.text and "Scales" in msg.text
-    assert "Gig" not in msg.text and "Old song" not in msg.text
-    assert engine.handle_action(pid, "another", at(MONDAY, "19:01")).toast == "No other suggestions today."
+# --- text and /status ---------------------------------------------------------
 
 
-# --- weekly summary -----------------------------------------------------------
-
-SUNDAY = date(2026, 10, 11)
-
-
-def test_weekly_summary_sent_on_sunday_even_when_paused(engine, db):
-    with db.session() as s:
-        k8s = Course(name="Kubernetes", category=Category.PROFESSIONAL, kind=CourseKind.TIME, daily_goal_min=30)
-        song = Course(name="Song theory", category=Category.HOBBY, kind=CourseKind.TIME)
-        guitar = Hobby(name="Guitar", projects=[HobbyProject(name="Learn riff", done_at=at(MONDAY, "20:00"))])
-        s.add_all([k8s, song, guitar])
-        s.flush()
-        for d in range(3):  # three pro sessions, one hobby session
-            s.add(LogEntry(area=Area.LEARNING, course_id=k8s.id, outcome="done", duration_min=30,
-                           created_at=at(MONDAY + timedelta(days=d), "17:40")))
-        s.add(LogEntry(area=Area.LEARNING, course_id=song.id, outcome="done", created_at=at(MONDAY, "18:00")))
-        s.add(LogEntry(area=Area.HOBBY, hobby_id=guitar.id, outcome="done", created_at=at(MONDAY, "19:30")))
-        s.add(LogEntry(area=Area.FOCUS, rating=4, created_at=at(MONDAY, "20:30")))
-        s.add(LogEntry(area=Area.FOCUS, rating=3, created_at=at(MONDAY + timedelta(days=1), "20:30")))
-        s.add(LogEntry(area=Area.MOVEMENT, label="run", outcome="done", duration_min=30, created_at=at(SATURDAY, "09:00")))
-
-    engine.pause(["all"], at(SUNDAY, "08:00"))
-    engine.plan_day(SUNDAY)
-    assert [p.kind for p in prompts(db, "weekly_summary")] == ["weekly_summary"]
-
-    out = send_due(engine, at(SUNDAY, "18:00"))
-    assert len(out) == 1
-    text = out[0][1].text
-    assert "<b>Week of 05 Oct</b>" in text and "so far" not in text
-    assert "Average focus 3.5/5 over 2 days" in text
-    assert "Kubernetes: 3 sessions, 90 min" in text and "Song theory: 1 session" in text
-    assert "Professional 75% / hobby 25% (target 85/15)" in text
-    assert "Guitar ×1" in text and "Finished project: Guitar · Learn riff" in text
-    assert "1 extra activity logged" in text and "Extra activity time: 30 min" in text
-
-
-def test_summary_command_midweek(engine, db):
-    text = engine.summary(at(MONDAY + timedelta(days=2), "12:00"))
-    assert "(so far, to Wed)" in text and "No learning sessions yet" in text
-
-
-# --- /log ---------------------------------------------------------------------
-
-
-def test_log_matches_known_items_or_asks(engine, db):
-    with db.session() as s:
-        s.add(Hobby(name="Guitar"))
-    text, buttons = engine.log(["guitar", "practice", "45m"], at(MONDAY, "12:00"))
-    assert text == "Logged hobby: guitar practice, 45 min." and buttons == []
-
-    text, buttons = engine.log(["run", "30m"], at(MONDAY, "12:00"))
-    assert "Which area" in text
-    token = buttons[0][0].data.split(":")[1]
-    assert engine.finish_log(token, "movement", at(MONDAY, "12:01")) == "Logged movement: run, 30 min."
-
-    with db.session() as s:
-        assert s.query(LogEntry).count() == 2
+def test_text_and_status(engine, yoga):
+    assert "buttons" in engine.handle_text("hello?", None, at(MONDAY, "13:00"))
+    engine.plan_day(MONDAY + timedelta(1))
+    assert "06:30 morning yoga" in engine.status(at(MONDAY + timedelta(1), "05:00"))
+    assert engine.status(at(MONDAY + timedelta(1), "07:00")) == "No more yoga today."
